@@ -176,7 +176,9 @@ namespace Auth {
             string np = jget(req.body, "new_password");
 
             JObj o;
-            if (target != name && !admin(role)) {
+            if (role == "admin" && target == "owner1") {
+                res.status = 403; o.str("error", "Forbidden");
+            } else if (target != name && !admin(role)) {
                 res.status = 403; o.str("error", "Forbidden");
             } else if (np.size() < 4) {
                 res.status = 400; o.str("error", "Password too short");
