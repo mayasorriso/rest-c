@@ -90,13 +90,6 @@ inline std::vector<std::string> db_row(const std::string& sql,
 }
 
 // ---------------------------------------------------------------------------
-// Запись в системный лог.
-// ---------------------------------------------------------------------------
-inline void write_log(const std::string& status, const std::string& msg) {
-    db_run("INSERT INTO logs (status,message) VALUES (?,?);", {status, msg});
-}
-
-// ---------------------------------------------------------------------------
 // Время: вычисляем в C++, не доверяем SQLite-функциям datetime().
 //
 // Формат "YYYY-MM-DD HH:MM:SS" — лексикографически сравним, что удобно.
@@ -125,6 +118,14 @@ inline std::string future_iso(int seconds) {
     char buf[32];
     std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_buf);
     return std::string(buf);
+}
+
+// ---------------------------------------------------------------------------
+// Запись в системный лог (время ставится в C++).
+// ---------------------------------------------------------------------------
+inline void write_log(const std::string& status, const std::string& msg) {
+    db_run("INSERT INTO logs (datetime,status,message) VALUES (?,?,?);",
+           {now_iso(), status, msg});
 }
 
 // ---------------------------------------------------------------------------

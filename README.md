@@ -62,24 +62,37 @@ REST-API/
 
 ## Быстрый старт
 
-### Windows (w64devkit)
+### Windows (Visual Studio)
 
-Проект протестирован с портативным GCC-дистрибутивом
-[w64devkit](https://github.com/skeeto/w64devkit/releases).
+Для сборки на Windows **нужна Visual Studio** 2022 (17.5+) или новее
+(проверено на Visual Studio 2026 / 18) с рабочей нагрузкой
+**«Разработка классических приложений на C++»** — она содержит компилятор
+MSVC, CMake и Ninja. Отдельно ставить компилятор и CMake не нужно.
+
+SQLite: подхватывается встроенный `winsqlite3.dll` (Windows 10+) или
+`sqlite3.dll`, положенный рядом с `.exe`.
+
+**Вариант 1 — в IDE:** «Файл → Открыть → Папка…», выбрать папку проекта,
+в панели инструментов выбрать пресет `windows-debug` (или `windows-release`),
+затем «Сборка → Собрать всё».
+
+**Вариант 2 — из командной строки** («Developer PowerShell for VS»):
 
 ```powershell
-# 1. Убедитесь, что sqlite3.dll лежит рядом с .exe, ИЛИ
-#    используется встроенный winsqlite3.dll (Windows 10+).
+# 1. Сборка (результат: out\build\windows-release\rest_server.exe)
+cmake --preset windows-release
+cmake --build --preset windows-release
 
-# 2. Сборка
-cd C:\wp\cpp\REST-API
-Remove-Item -Recurse -Force CMakeCache.txt, CMakeFiles, build.ninja, .ninja_deps, .ninja_log, cmake_install.cmake -ErrorAction SilentlyContinue
-cmake .
-cmake --build .
-
-# 3. Запуск
-.\rest_server.exe
+# 2. Запуск — из корня репозитория (путь к БД data\rest.db относительный)
+.\out\build\windows-release\rest_server.exe
 ```
+
+> Не запускайте `cmake .` в корне репозитория, если собираете через
+> Visual Studio: файл `CMakeCache.txt` в корне перехватывает сборку пресета,
+> и Visual Studio выдаёт ошибку «CMake File API reply index file not found».
+> Лечение — удалить из корня `CMakeCache.txt`, `CMakeFiles`, `build.ninja`,
+> `.ninja_deps`, `.ninja_log`, `cmake_install.cmake`, `CTestTestfile.cmake`
+> (и такие же файлы в `tests\`), затем «Проект → Удалить кэш и перенастроить».
 
 ### Linux (Ubuntu/Debian) 
 [cmake](https://cmake.org/download/).
@@ -153,6 +166,16 @@ cmake --build .
 
 
 ## Тестирование
+
+### Автотесты (doctest + CTest)
+
+Тесты лежат в `tests/`: `unit/` — модульные тесты расчётного модуля, `api/` — тесты эндпоинтов (каждый тест поднимает свой `rest_server` со свежей БД во временной папке; `data/rest.db` не затрагивается). Порт 8080 должен быть свободен.
+
+Эталонные запросы и ответы — файлы в `tests/api/fixtures/`. Чтобы добавить проверку расчёта, положите в `fixtures/calc-individual/` пару файлов `<статус>-<имя>.request.json` (тело запроса) и `<статус>-<имя>.response.json` (точный ожидаемый ответ), например `400-month-13.*`.
+
+- **Visual Studio:** открыть папку проекта, выбрать пресет `windows-debug`, затем «Тест → Обозреватель тестов → Запустить все».
+- **Командная строка (Windows):** `tests\run_tests.bat` — сборка, запуск и отчёт в `out\test-report\` (`results.xml` — JUnit, `results.log` — текст). Код возврата 0 — все тесты прошли.
+- **Вручную:** `cmake --preset windows-debug && cmake --build --preset windows-debug && ctest --preset windows-debug` (Linux/macOS — пресет `unix-debug`).
 
 ### Проверка SQL-инъекций
 

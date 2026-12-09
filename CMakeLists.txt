@@ -30,3 +30,19 @@ else()
     find_package(SQLite3 REQUIRED)
     target_link_libraries(rest_server PRIVATE SQLite3::SQLite3)
 endif()
+
+# ----------------------------------------------------------------------------
+# Тесты (doctest + CTest), см. tests/. Включены в пресетах (CMakePresets.json).
+# При сборке прямо в корне репозитория («cmake .») по умолчанию выключены,
+# чтобы артефакты тестов не попадали в папку tests/.
+# ----------------------------------------------------------------------------
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
+    set(_tests_default OFF)
+else()
+    set(_tests_default ON)
+endif()
+option(BUILD_TESTING "Собирать тесты" ${_tests_default})
+if(BUILD_TESTING)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

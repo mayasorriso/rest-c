@@ -115,3 +115,34 @@ struct JArr {
 
     std::string str() const { return "[" + body + "]"; }
 };
+// ---------------------------------------------------------------------------
+// true, если s — один JSON-массив/объект с балансом скобок (с учётом строк и
+// экранирования), после которого нет ничего, кроме пробелов.
+// ---------------------------------------------------------------------------
+inline bool json_is_single_container(const std::string& s) {
+    size_t i = 0, n = s.size();
+    auto ws = [&] {
+        while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
+    };
+    ws();
+    if (i >= n || (s[i] != '[' && s[i] != '{')) return false;
+
+    int depth = 0;
+    bool in_str = false;
+    for (; i < n; ++i) {
+        char c = s[i];
+        if (in_str) {
+            if (c == '\\') ++i;
+            else if (c == '"') in_str = false;
+            continue;
+        }
+        if (c == '"') in_str = true;
+        else if (c == '[' || c == '{') ++depth;
+        else if (c == ']' || c == '}') {
+            if (--depth == 0) { ++i; break; }
+        }
+    }
+    if (depth != 0 || in_str) return false;
+    ws();
+    return i == n;
+}

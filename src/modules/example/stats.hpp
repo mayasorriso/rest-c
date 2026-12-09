@@ -49,6 +49,7 @@ namespace Example {
             vector<double> d;
             string err;
             if (!parse(req.body, d, err)) {
+                write_log("VALIDATION_ERROR", "calc: " + err);
                 JObj o; o.str("error", err);
                 res.status = 400;
                 res.set_content(o.str(), "application/json");
@@ -96,7 +97,7 @@ namespace Example {
 
             int limit = MAX_HISTORY_LIMIT;
             if (req.has_param("limit")) {
-                try { limit = min(stoi(req.get_param_value("limit")), limit); }
+                try { limit = max(1, min(stoi(req.get_param_value("limit")), limit)); }
                 catch (...) {}
             }
 

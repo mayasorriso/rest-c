@@ -37,7 +37,7 @@ namespace Public {
             o.int_("total_accounts",          count("SELECT COUNT(*) FROM users;"));
             o.int_("successful_calculations", count("SELECT COUNT(*) FROM works;"));
             o.int_("failed_validations",
-                   count("SELECT COUNT(*) FROM works WHERE result_json LIKE '%error%';"));
+                   count("SELECT COUNT(*) FROM logs WHERE status='VALIDATION_ERROR';"));
             res.set_content(o.str(), "application/json");
         });
 
@@ -45,7 +45,7 @@ namespace Public {
         svr.Get("/api/v1.1/history", [](const Request& req, Response& res) {
             int limit = MAX_HISTORY_LIMIT;
             if (req.has_param("limit")) {
-                try { limit = min(stoi(req.get_param_value("limit")), limit); }
+                try { limit = max(1, min(stoi(req.get_param_value("limit")), limit)); }
                 catch (...) {}
             }
 
@@ -56,7 +56,6 @@ namespace Public {
                 "ORDER BY w.id DESC LIMIT " + to_string(limit) + ";")) {
                 JObj o;
                 o.int_("id", stoll(r[0]));
-                o.str("username", r[1]);
                 o.str("datetime", r[2]);
                 o.raw("input", r[3]);
                 o.raw("result", r[4]);
@@ -68,10 +67,8 @@ namespace Public {
         // ─── 3. Логи (только admin/owner) ───────────────────────────────────
         svr.Get("/api/v1.1/admin/stats", [](const Request& req, Response& res) {
             string role, name;
-            if (!Auth::auth(req, role, name) || !Auth::admin(role)) {
-                res.status = 403;
-                return;
-            }
+            if (!Auth::auth(req, role, name)) { res.status = 401; return; }
+            if (!Auth::admin(role))           { res.status = 403; return; }
 
             JArr arr;
             for (auto& r : db_all(

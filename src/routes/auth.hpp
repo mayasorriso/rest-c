@@ -17,6 +17,8 @@
 #include <sstream>
 #include <iomanip>
 #include <ctime>
+#include <map>
+#include <mutex>
 #include "../lib/httplib.h"
 #include "../database.hpp"
 #include "../json.hpp"
@@ -34,9 +36,32 @@ namespace Auth {
         if (p == string::npos) return "";
         p = body.find(':', p); if (p == string::npos) return "";
         p = body.find('"', p); if (p == string::npos) return "";
-        auto e = body.find('"', p + 1);
-        return e == string::npos ? "" : body.substr(p + 1, e - p - 1);
+
+        string out;
+        for (size_t i = p + 1; i < body.size(); ++i) {
+            char c = body[i];
+            if (c == '\\' && i + 1 < body.size()) {
+                char n = body[++i];
+                switch (n) {
+                    case 'n': out += '\n'; break;
+                    case 't': out += '\t'; break;
+                    case 'r': out += '\r'; break;
+                    default:  out += n;    break;   // \" \\ \/
+                }
+            } else if (c == '"') {
+                return out;
+            } else {
+                out += c;
+            }
+        }
+        return "";   // нет закрывающей кавычки
     }
+
+    // Защита входа от перебора: username -> (число неудач, блокировка до).
+    inline mutex fail_lock;
+    inline map<string, pair<int, time_t>> fails;
+    constexpr int MAX_FAILS    = 5;
+    constexpr int LOCK_SECONDS = 60;
 
     // Проверка токена. Возвращает id или 0. Заполняет role и name.
     inline int auth(const Request& req, string& role, string& name) {
@@ -88,13 +113,30 @@ namespace Auth {
             string u = jget(req.body, "username");
             string p = jget(req.body, "password");
 
+            {
+                lock_guard<mutex> g(fail_lock);
+                auto it = fails.find(u);
+                if (it != fails.end() && it->second.second > time(nullptr)) {
+                    JObj o; o.str("error", "Too many attempts");
+                    res.status = 429;
+                    res.set_content(o.str(), "application/json");
+                    return;
+                }
+            }
+
             auto r = db_row("SELECT id,role,password FROM users WHERE username=?;", {u});
 
             JObj o;
             if (r.size() < 3 || !verify_password(p, r[2])) {
+                {
+                    lock_guard<mutex> g(fail_lock);
+                    auto& f = fails[u];
+                    if (++f.first >= MAX_FAILS) { f.second = time(nullptr) + LOCK_SECONDS; f.first = 0; }
+                }
                 res.status = 401;
                 o.str("error", "Invalid credentials");
             } else {
+                { lock_guard<mutex> g(fail_lock); fails.erase(u); }
                 string token = make_token();
                 string expires = future_iso(TOKEN_TTL_SECONDS);
                 db_run("INSERT INTO sessions (token,user_id,expires_at) VALUES (?,?,?);",
@@ -153,7 +195,8 @@ namespace Auth {
         // ─── 5. Список пользователей (admin/owner) ──────────────────────────
         svr.Get("/api/v1.1/auth/users", [](const Request& req, Response& res) {
             string role, name;
-            if (!auth(req, role, name) || !admin(role)) { res.status = 403; return; }
+            if (!auth(req, role, name)) { res.status = 401; return; }
+            if (!admin(role))           { res.status = 403; return; }
 
             JArr arr;
             for (auto& r : db_all("SELECT id,username,role FROM users;")) {
@@ -176,27 +219,36 @@ namespace Auth {
             string np = jget(req.body, "new_password");
 
             JObj o;
-            if (role == "admin" && target == "owner1") {
+            if (target != name && !admin(role)) {
                 res.status = 403; o.str("error", "Forbidden");
-            } else if (target != name && !admin(role)) {
-                res.status = 403; o.str("error", "Forbidden");
-            } else if (np.size() < 4) {
-                res.status = 400; o.str("error", "Password too short");
-            } else if (db_run("UPDATE users SET password=? WHERE username=?;",
-                              {hash_password(np), target})) {
-                write_log("SUCCESS", "Password changed: " + target);
-                o.str("status", "Password updated");
             } else {
-                res.status = 500; o.str("error", "DB error");
+                auto t = db_row("SELECT role FROM users WHERE username=?;", {target});
+                if (t.empty()) {
+                    res.status = 404; o.str("error", "User not found");
+                } else if (role == "admin" && target != name && t[0] != "user") {
+                    res.status = 403; o.str("error", "Forbidden");
+                } else if (np.size() < 4) {
+                    res.status = 400; o.str("error", "Password too short");
+                } else if (db_run("UPDATE users SET password=? WHERE username=?;",
+                                  {hash_password(np), target})) {
+                    // Закрываем остальные сессии цели (текущая сохраняется).
+                    db_run("DELETE FROM sessions WHERE user_id="
+                           "(SELECT id FROM users WHERE username=?) AND token<>?;",
+                           {target, req.get_header_value("Authorization").substr(7)});
+                    write_log("SUCCESS", "Password changed: " + target);
+                    o.str("status", "Password updated");
+                } else {
+                    res.status = 500; o.str("error", "DB error");
+                }
             }
             res.set_content(o.str(), "application/json");
         });
 
         // ─── 7. Удаление пользователя (admin/owner) ─────────────────────────
-                // ─── 7. Удаление пользователя (admin/owner) ─────────────────────────
         svr.Delete("/api/v1.1/auth/users", [](const Request& req, Response& res) {
             string role, name;
-            if (!auth(req, role, name) || !admin(role)) { res.status = 403; return; }
+            if (!auth(req, role, name)) { res.status = 401; return; }
+            if (!admin(role))           { res.status = 403; return; }
 
             string target = jget(req.body, "username");
 
@@ -211,7 +263,9 @@ namespace Auth {
                 res.status = 404;
                 o.str("error", "User not found");
             }
-            else if (db_run("DELETE FROM users WHERE username=?;", {target})) {
+            else if ((db_run("DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?);", {target}),
+                      db_run("DELETE FROM works WHERE user_id=(SELECT id FROM users WHERE username=?);", {target}),
+                      db_run("DELETE FROM users WHERE username=?;", {target}))) {
                 write_log("SUCCESS", "User deleted: " + target);
                 o.str("status", "User deleted");
             }

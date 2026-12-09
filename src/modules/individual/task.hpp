@@ -28,10 +28,19 @@ namespace Individual {
             int uid = Auth::auth(req, role, name);
             if (!uid) { res.status = 401; return; }
 
+            if (!json_is_single_container(req.body)) {
+                write_log("VALIDATION_ERROR", "calc-individual: Invalid JSON");
+                JObj o; o.str("error", "Invalid JSON");
+                res.status = 400;
+                res.set_content(o.str(), "application/json");
+                return;
+            }
+
             auto in = TaskVariant::parse(req.body);
 
             string err = TaskVariant::validate(in);
             if (!err.empty()) {
+                write_log("VALIDATION_ERROR", "calc-individual: " + err);
                 JObj o; o.str("error", err);
                 res.status = 400;
                 res.set_content(o.str(), "application/json");
@@ -55,7 +64,7 @@ namespace Individual {
 
             int limit = MAX_HISTORY_LIMIT;
             if (req.has_param("limit")) {
-                try { limit = min(stoi(req.get_param_value("limit")), limit); }
+                try { limit = max(1, min(stoi(req.get_param_value("limit")), limit)); }
                 catch (...) {}
             }
 
